@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WPDT 001 – Quick Duplicate
  * Description:       Adds a "Duplicate" row action to posts, pages and custom post types. Copies content, meta, featured image and taxonomies into a new draft.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -14,30 +14,61 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Post types that should NOT get a Duplicate link.
+ * Post types that should not get a Duplicate link.
  * WooCommerce products are excluded because WooCommerce has its own
  * duplicator that also handles variations.
+ *
+ * @return string[]
  */
 function wpdt001_excluded_post_types() {
-	return apply_filters( 'wpdt001_excluded_post_types', array( 'product', 'attachment', 'shop_order', 'shop_coupon' ) );
+	$excluded = apply_filters(
+		'wpdt001_excluded_post_types',
+		array( 'product', 'attachment', 'shop_order', 'shop_coupon' )
+	);
+
+	if ( ! is_array( $excluded ) ) {
+		return array( 'product', 'attachment', 'shop_order', 'shop_coupon' );
+	}
+
+	return array_map( 'sanitize_key', $excluded );
+}
+
+/**
+ * Whether the current user can duplicate this specific post.
+ *
+ * Check the meta capability for the source object and the post type's
+ * create capability. The plural edit capability alone does not guarantee
+ * permission to edit every individual post.
+ *
+ * @param WP_Post $post Post to duplicate.
+ * @return bool
+ */
+function wpdt001_can_duplicate( $post ) {
+	$type_object = get_post_type_object( $post->post_type );
+
+	if ( ! $type_object || ! isset( $type_object->cap->create_posts ) ) {
+		return false;
+	}
+
+	return current_user_can( 'edit_post', $post->ID )
+		&& current_user_can( $type_object->cap->create_posts );
 }
 
 /**
  * Add the "Duplicate" row action.
+ *
+ * @param array   $actions Existing row actions.
+ * @param WP_Post $post    Current post.
+ * @return array
  */
 function wpdt001_row_action( $actions, $post ) {
-	if ( in_array( $post->post_type, wpdt001_excluded_post_types(), true ) ) {
-		return $actions;
-	}
-
-	$type_object = get_post_type_object( $post->post_type );
-	if ( ! $type_object || ! current_user_can( $type_object->cap->edit_posts ) || ! current_user_can( 'read_post', $post->ID ) ) {
+	if ( in_array( $post->post_type, wpdt001_excluded_post_types(), true ) || ! wpdt001_can_duplicate( $post ) ) {
 		return $actions;
 	}
 
 	$url = wp_nonce_url(
-		admin_url( 'admin.php?action=wpdt001_duplicate&post=' . $post->ID ),
-		'wpdt001_duplicate_' . $post->ID
+		admin_url( 'admin.php?action=wpdt001_duplicate&post=' . absint( $post->ID ) ),
+		'wpdt001_duplicate_' . absint( $post->ID )
 	);
 
 	$actions['wpdt001_duplicate'] = sprintf(
@@ -56,7 +87,7 @@ add_filter( 'page_row_actions', 'wpdt001_row_action', 10, 2 );
  * Handle the duplication request.
  */
 function wpdt001_handle_duplicate() {
-	$post_id = isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
+	$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0;
 
 	if ( ! $post_id ) {
 		wp_die( esc_html__( 'No post to duplicate.', 'wpdt-quick-duplicate' ) );
@@ -69,9 +100,12 @@ function wpdt001_handle_duplicate() {
 		wp_die( esc_html__( 'This item cannot be duplicated.', 'wpdt-quick-duplicate' ) );
 	}
 
-	$type_object = get_post_type_object( $post->post_type );
-	if ( ! $type_object || ! current_user_can( $type_object->cap->edit_posts ) || ! current_user_can( 'read_post', $post_id ) ) {
-		wp_die( esc_html__( 'You are not allowed to duplicate this item.', 'wpdt-quick-duplicate' ), '', array( 'response' => 403 ) );
+	if ( ! wpdt001_can_duplicate( $post ) ) {
+		wp_die(
+			esc_html__( 'You are not allowed to duplicate this item.', 'wpdt-quick-duplicate' ),
+			'',
+			array( 'response' => 403 )
+		);
 	}
 
 	$new_id = wp_insert_post(
@@ -97,7 +131,8 @@ function wpdt001_handle_duplicate() {
 		wp_die( esc_html( $new_id->get_error_message() ) );
 	}
 
-	// Taxonomies.
+	// Copy taxonomy assignments, including the featured image's supporting
+	// metadata below. WordPress returns meta values already unserialized.
 	foreach ( get_object_taxonomies( $post->post_type ) as $taxonomy ) {
 		$term_ids = wp_get_object_terms( $post_id, $taxonomy, array( 'fields' => 'ids' ) );
 		if ( ! is_wp_error( $term_ids ) ) {
@@ -105,18 +140,36 @@ function wpdt001_handle_duplicate() {
 		}
 	}
 
-	// Meta (includes featured image via _thumbnail_id).
+	// Omit WordPress editor and trash bookkeeping while preserving custom meta.
 	$skip_meta = apply_filters(
 		'wpdt001_skip_meta_keys',
-		array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_trash_meta_status', '_wp_trash_meta_time' )
+		array(
+			'_edit_lock',
+			'_edit_last',
+			'_wp_old_slug',
+			'_wp_old_date',
+			'_wp_desired_post_slug',
+			'_wp_trash_meta_status',
+			'_wp_trash_meta_time',
+		)
 	);
+
+	if ( ! is_array( $skip_meta ) ) {
+		$skip_meta = array();
+	}
+
+	$skip_meta = array_map( 'strval', $skip_meta );
 
 	foreach ( get_post_meta( $post_id ) as $key => $values ) {
 		if ( in_array( $key, $skip_meta, true ) ) {
 			continue;
 		}
+
 		foreach ( $values as $value ) {
-			add_post_meta( $new_id, $key, wp_slash( maybe_unserialize( $value ) ) );
+			// get_post_meta() has already unserialized values. Do not run
+			// maybe_unserialize() again, as serialized-looking strings can be
+			// legitimate scalar values and would otherwise be changed.
+			add_post_meta( $new_id, $key, wp_slash( $value ) );
 		}
 	}
 
@@ -143,7 +196,7 @@ function wpdt001_admin_notice() {
 		return;
 	}
 
-	$new_id = absint( $_GET['wpdt001_duplicated'] );
+	$new_id = absint( wp_unslash( $_GET['wpdt001_duplicated'] ) );
 	if ( ! $new_id || ! current_user_can( 'edit_post', $new_id ) ) {
 		return;
 	}
