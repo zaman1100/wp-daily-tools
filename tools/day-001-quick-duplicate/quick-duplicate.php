@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin Name:       WPDT 001 – Quick Duplicate
+ * Plugin Name:       Quick Duplicate
  * Description:       Adds a "Duplicate" row action to posts, pages and custom post types. Copies content, meta, featured image and taxonomies into a new draft.
  * Version:           1.0.1
  * Requires at least: 5.8
