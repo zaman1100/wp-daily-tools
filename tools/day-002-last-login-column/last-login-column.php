@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin Name:       WPDT 002 – Last Login Column
+ * Plugin Name:       Last Login Column
  * Description:       Records each user's last login and adds a sortable Users column.
  * Version:           1.1.0
  * Requires at least: 5.8
