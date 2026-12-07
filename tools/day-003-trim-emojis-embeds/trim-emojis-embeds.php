@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WPDT 003 – Trim Emojis & Embeds
  * Description:       Removes the WordPress emoji scripts/styles and the wp-embed script from the front end. Fewer requests, cleaner <head>.
- * Version:           1.0.0
+ * Version:           1.1.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -30,40 +30,55 @@ function wpdt003_disable_emojis() {
 	remove_filter( 'comment_text_rss', 'wp_staticize_emoji' );
 	remove_filter( 'wp_mail', 'wp_staticize_emoji_for_email' );
 
-	add_filter(
-		'tiny_mce_plugins',
-		function ( $plugins ) {
-			return is_array( $plugins ) ? array_diff( $plugins, array( 'wpemoji' ) ) : array();
-		}
-	);
-
-	add_filter(
-		'wp_resource_hints',
-		function ( $urls, $relation_type ) {
-			if ( 'dns-prefetch' !== $relation_type ) {
-				return $urls;
-			}
-			return array_filter(
-				$urls,
-				function ( $url ) {
-					$href = is_array( $url ) && isset( $url['href'] ) ? $url['href'] : $url;
-					return ! is_string( $href ) || false === strpos( $href, 's.w.org' );
-				}
-			);
-		},
-		10,
-		2
-	);
+	add_filter( 'tiny_mce_plugins', 'wpdt003_filter_tiny_mce_plugins' );
+	add_filter( 'wp_resource_hints', 'wpdt003_filter_resource_hints', 10, 2 );
 }
 add_action( 'init', 'wpdt003_disable_emojis' );
 
 /**
- * Remove oEmbed discovery links and the wp-embed script.
- * Embedding YouTube, Vimeo etc. in your content keeps working.
- * Disable with: add_filter( 'wpdt003_disable_embeds', '__return_false' );
+ * Remove the emoji plugin from TinyMCE.
+ *
+ * @param mixed $plugins TinyMCE plugins.
+ * @return array
  */
-function wpdt003_disable_embeds() {
-	if ( ! apply_filters( 'wpdt003_disable_embeds', true ) ) {
+function wpdt003_filter_tiny_mce_plugins( $plugins ) {
+	return is_array( $plugins ) ? array_diff( $plugins, array( 'wpemoji' ) ) : array();
+}
+
+/**
+ * Remove the s.w.org DNS prefetch used for emoji assets.
+ *
+ * @param array  $urls          Resource hints.
+ * @param string $relation_type Resource hint relation type.
+ * @return array
+ */
+function wpdt003_filter_resource_hints( $urls, $relation_type ) {
+	if ( 'dns-prefetch' !== $relation_type || ! is_array( $urls ) ) {
+		return $urls;
+	}
+
+	return array_filter(
+		$urls,
+		function ( $url ) {
+			$href = is_array( $url ) && isset( $url['href'] ) ? $url['href'] : $url;
+			return ! is_string( $href ) || false === strpos( $href, 's.w.org' );
+		}
+	);
+}
+
+/**
+ * Remove oEmbed discovery links.
+ *
+ * The legacy wpdt003_disable_embeds filter remains the default for this
+ * feature. The more specific filter can override that default.
+ */
+function wpdt003_disable_oembed_discovery() {
+	$disable = apply_filters(
+		'wpdt003_disable_oembed_discovery',
+		apply_filters( 'wpdt003_disable_embeds', true )
+	);
+
+	if ( ! $disable ) {
 		return;
 	}
 
@@ -71,15 +86,24 @@ function wpdt003_disable_embeds() {
 	remove_action( 'wp_head', 'wp_oembed_add_host_js' );
 	add_filter( 'embed_oembed_discover', '__return_false' );
 }
-add_action( 'init', 'wpdt003_disable_embeds', 9999 );
+add_action( 'init', 'wpdt003_disable_oembed_discovery', 9999 );
 
 /**
  * Deregister the wp-embed script on the front end.
+ *
+ * The legacy wpdt003_disable_embeds filter remains the default for this
+ * feature. The more specific filter can override that default.
  */
 function wpdt003_deregister_embed_script() {
-	if ( ! apply_filters( 'wpdt003_disable_embeds', true ) || is_admin() ) {
+	$disable = apply_filters(
+		'wpdt003_disable_embed_script',
+		apply_filters( 'wpdt003_disable_embeds', true )
+	);
+
+	if ( ! $disable || is_admin() ) {
 		return;
 	}
+
 	wp_deregister_script( 'wp-embed' );
 }
 add_action( 'wp_enqueue_scripts', 'wpdt003_deregister_embed_script', 100 );
