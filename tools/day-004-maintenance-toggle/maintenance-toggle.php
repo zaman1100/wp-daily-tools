@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       WPDT 004 – Maintenance Toggle
- * Description:       One-click maintenance mode from the admin bar. Visitors see a 503 "back soon" page; administrators browse the site normally.
- * Version:           1.0.0
+ * Description:       Toggle maintenance mode and configure its visitor message and bypass roles.
+ * Version:           1.1.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -14,26 +14,45 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'WPDT004_OPTION', 'wpdt004_maintenance_on' );
+define( 'WPDT004_MESSAGE_OPTION', 'wpdt004_message' );
+define( 'WPDT004_ROLES_OPTION', 'wpdt004_allowed_roles' );
 
 function wpdt004_is_on() {
 	return (bool) get_option( WPDT004_OPTION, false );
 }
 
+function wpdt004_allowed_roles() {
+	$roles = get_option( WPDT004_ROLES_OPTION, array( 'administrator' ) );
+	return is_array( $roles ) ? array_map( 'sanitize_key', $roles ) : array( 'administrator' );
+}
+
+function wpdt004_user_can_bypass() {
+	if ( current_user_can( 'manage_options' ) ) {
+		return true;
+	}
+
+	$user = wp_get_current_user();
+	return (bool) array_intersect( wpdt004_allowed_roles(), (array) $user->roles );
+}
+
 /**
- * Block front-end visitors who cannot manage options.
- * wp-login.php, wp-admin, admin-ajax, REST and cron do not use template_redirect,
- * so they keep working.
+ * Block front-end visitors who cannot bypass maintenance mode.
+ * wp-login.php, wp-admin, AJAX, REST and cron remain available.
  */
 function wpdt004_block_visitors() {
-	if ( ! wpdt004_is_on() || current_user_can( 'manage_options' ) ) {
+	if ( ! wpdt004_is_on() || wpdt004_user_can_bypass() ) {
 		return;
 	}
 
 	nocache_headers();
-	header( 'Retry-After: ' . (int) apply_filters( 'wpdt004_retry_after', HOUR_IN_SECONDS ) );
+	$retry_after = absint( apply_filters( 'wpdt004_retry_after', HOUR_IN_SECONDS ) );
+	$retry_after = max( MINUTE_IN_SECONDS, min( DAY_IN_SECONDS, $retry_after ) );
+	header( 'Retry-After: ' . $retry_after );
 
+	$message = get_option( WPDT004_MESSAGE_OPTION, __( 'We are doing a bit of maintenance. Please check back shortly.', 'wpdt-maintenance-toggle' ) );
+	$message = apply_filters( 'wpdt004_message', $message );
 	wp_die(
-		wp_kses_post( apply_filters( 'wpdt004_message', __( 'We are doing a bit of maintenance. Please check back shortly.', 'wpdt-maintenance-toggle' ) ) ),
+		wp_kses_post( $message ),
 		esc_html__( 'Back soon', 'wpdt-maintenance-toggle' ),
 		array( 'response' => 503 )
 	);
@@ -41,33 +60,28 @@ function wpdt004_block_visitors() {
 add_action( 'template_redirect', 'wpdt004_block_visitors', 0 );
 
 /**
- * Admin bar toggle.
+ * Add a link to the maintenance settings in the admin bar.
  */
 function wpdt004_admin_bar( $wp_admin_bar ) {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		return;
 	}
 
-	$on  = wpdt004_is_on();
-	$url = wp_nonce_url( admin_url( 'admin-post.php?action=wpdt004_toggle' ), 'wpdt004_toggle' );
-
+	$on = wpdt004_is_on();
 	$wp_admin_bar->add_node(
 		array(
 			'id'    => 'wpdt004_maintenance',
 			'title' => $on ? esc_html__( 'Maintenance: ON', 'wpdt-maintenance-toggle' ) : esc_html__( 'Maintenance: OFF', 'wpdt-maintenance-toggle' ),
-			'href'  => $url,
+			'href'  => admin_url( 'options-general.php?page=wpdt004-maintenance' ),
 			'meta'  => array(
 				'class' => $on ? 'wpdt004-on' : 'wpdt004-off',
-				'title' => $on ? __( 'Click to turn maintenance mode off', 'wpdt-maintenance-toggle' ) : __( 'Click to turn maintenance mode on', 'wpdt-maintenance-toggle' ),
+				'title' => esc_attr__( 'Open maintenance mode settings', 'wpdt-maintenance-toggle' ),
 			),
 		)
 	);
 }
 add_action( 'admin_bar_menu', 'wpdt004_admin_bar', 100 );
 
-/**
- * Colour the node red while maintenance mode is on.
- */
 function wpdt004_admin_bar_css() {
 	if ( ! is_admin_bar_showing() || ! wpdt004_is_on() ) {
 		return;
@@ -77,20 +91,96 @@ function wpdt004_admin_bar_css() {
 add_action( 'wp_enqueue_scripts', 'wpdt004_admin_bar_css' );
 add_action( 'admin_enqueue_scripts', 'wpdt004_admin_bar_css' );
 
-/**
- * Handle the toggle click.
- */
+function wpdt004_add_settings_page() {
+	add_options_page(
+		__( 'Maintenance Mode', 'wpdt-maintenance-toggle' ),
+		__( 'Maintenance Mode', 'wpdt-maintenance-toggle' ),
+		'manage_options',
+		'wpdt004-maintenance',
+		'wpdt004_render_settings_page'
+	);
+}
+add_action( 'admin_menu', 'wpdt004_add_settings_page' );
+
+function wpdt004_render_settings_page() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+
+	$roles      = wp_roles()->get_names();
+	$allowed    = wpdt004_allowed_roles();
+	$message    = get_option( WPDT004_MESSAGE_OPTION, __( 'We are doing a bit of maintenance. Please check back shortly.', 'wpdt-maintenance-toggle' ) );
+	$is_on      = wpdt004_is_on();
+	?>
+	<div class="wrap">
+		<h1><?php esc_html_e( 'Maintenance Mode', 'wpdt-maintenance-toggle' ); ?></h1>
+		<p><?php esc_html_e( 'When enabled, front-end visitors who are not in an allowed role receive a temporary 503 response.', 'wpdt-maintenance-toggle' ); ?></p>
+
+		<h2><?php esc_html_e( 'Status', 'wpdt-maintenance-toggle' ); ?></h2>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="wpdt004_toggle">
+			<input type="hidden" name="state" value="<?php echo $is_on ? '0' : '1'; ?>">
+			<?php wp_nonce_field( 'wpdt004_toggle' ); ?>
+			<?php submit_button( $is_on ? __( 'Turn maintenance mode off', 'wpdt-maintenance-toggle' ) : __( 'Turn maintenance mode on', 'wpdt-maintenance-toggle' ), $is_on ? 'secondary' : 'primary', 'submit', false ); ?>
+		</form>
+
+		<hr>
+		<h2><?php esc_html_e( 'Settings', 'wpdt-maintenance-toggle' ); ?></h2>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="wpdt004_save_settings">
+			<?php wp_nonce_field( 'wpdt004_save_settings' ); ?>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><label for="wpdt004-message"><?php esc_html_e( 'Visitor message', 'wpdt-maintenance-toggle' ); ?></label></th>
+					<td><textarea id="wpdt004-message" name="message" rows="4" class="large-text"><?php echo esc_textarea( $message ); ?></textarea></td>
+				</tr>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Roles that can bypass maintenance', 'wpdt-maintenance-toggle' ); ?></th>
+					<td>
+						<?php foreach ( $roles as $role => $label ) : ?>
+							<label><input type="checkbox" name="roles[]" value="<?php echo esc_attr( $role ); ?>" <?php checked( in_array( $role, $allowed, true ) ); ?>> <?php echo esc_html( translate_user_role( $label ) ); ?></label><br>
+						<?php endforeach; ?>
+						<p class="description"><?php esc_html_e( 'Users with the manage_options capability can always bypass maintenance mode.', 'wpdt-maintenance-toggle' ); ?></p>
+					</td>
+				</tr>
+			</table>
+			<?php submit_button( __( 'Save settings', 'wpdt-maintenance-toggle' ) ); ?>
+		</form>
+	</div>
+	<?php
+}
+
 function wpdt004_handle_toggle() {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_die( esc_html__( 'You are not allowed to do this.', 'wpdt-maintenance-toggle' ), '', array( 'response' => 403 ) );
 	}
-
 	check_admin_referer( 'wpdt004_toggle' );
 
-	update_option( WPDT004_OPTION, wpdt004_is_on() ? 0 : 1, false );
-
-	$back = wp_get_referer();
-	wp_safe_redirect( $back ? $back : admin_url() );
+	$state = isset( $_POST['state'] ) ? sanitize_text_field( wp_unslash( $_POST['state'] ) ) : '';
+	if ( ! in_array( $state, array( '0', '1' ), true ) ) {
+		wp_die( esc_html__( 'Invalid maintenance mode state.', 'wpdt-maintenance-toggle' ), '', array( 'response' => 400 ) );
+	}
+	update_option( WPDT004_OPTION, '1' === $state ? 1 : 0, false );
+	wp_safe_redirect( admin_url( 'options-general.php?page=wpdt004-maintenance' ) );
 	exit;
 }
 add_action( 'admin_post_wpdt004_toggle', 'wpdt004_handle_toggle' );
+
+function wpdt004_handle_save_settings() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( esc_html__( 'You are not allowed to do this.', 'wpdt-maintenance-toggle' ), '', array( 'response' => 403 ) );
+	}
+	check_admin_referer( 'wpdt004_save_settings' );
+
+	$message = isset( $_POST['message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['message'] ) ) : '';
+	update_option( WPDT004_MESSAGE_OPTION, $message, false );
+
+	$valid_roles = array_keys( wp_roles()->get_names() );
+	$submitted   = isset( $_POST['roles'] ) ? array_map( 'sanitize_key', (array) wp_unslash( $_POST['roles'] ) ) : array();
+	$roles       = array_values( array_intersect( $valid_roles, $submitted ) );
+	update_option( WPDT004_ROLES_OPTION, $roles, false );
+
+	wp_safe_redirect( add_query_arg( 'settings-updated', 'true', admin_url( 'options-general.php?page=wpdt004-maintenance' ) ) );
+	exit;
+}
+add_action( 'admin_post_wpdt004_save_settings', 'wpdt004_handle_save_settings' );
