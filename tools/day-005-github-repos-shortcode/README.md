@@ -1,30 +1,50 @@
 # Day 005 – GitHub Repos Shortcode
 
-Show a GitHub user's public repositories as a responsive card grid on any page or post.
+Show a GitHub user's public repositories in a responsive, accessible card grid on any page or post.
 
 ```
 [wpdt_github_repos user="zaman1100"]
-[wpdt_github_repos user="zaman1100" limit="9" columns="3" show_forks="no" hours="6"]
+[wpdt_github_repos user="zaman1100" title="Recent projects" limit="9" columns="3" show_forks="no" hours="6"]
+[wpdt_github_repos user="zaman1100" fallback="Projects are temporarily unavailable."]
 ```
 
 ## Install
-Copy `github-repos-shortcode.php` into `wp-content/plugins/github-repos-shortcode/` and activate it, or upload the plugin zip. Then paste the shortcode into a page (use a Shortcode block in the block editor).
+
+Copy `github-repos-shortcode.php` into `wp-content/plugins/github-repos-shortcode/` and activate it, or upload the plugin zip. Paste a shortcode into a page or post (use a Shortcode block in the block editor).
 
 ## Attributes
+
 | Attribute | Default | Meaning |
 |---|---|---|
 | `user` | – | GitHub username (required) |
-| `limit` | 12 | Number of repos to show |
-| `columns` | 3 | 1 to 4 columns (always 1 on mobile) |
-| `show_forks` | no | `yes` to include forked repos |
-| `hours` | 6 | How long to cache the GitHub response |
+| `title` | empty | Optional heading above the repository grid |
+| `limit` | 12 | Number of repositories to show (1–1,000) |
+| `columns` | 3 | Maximum columns (1–4); adapts to tablet and phone widths |
+| `show_forks` | no | `yes` to include forked repositories |
+| `hours` | 6 | Cache duration (1–168 hours) |
+| `fallback` | empty | Public-facing text when GitHub cannot be reached and no cached copy exists |
+| `empty_message` | empty | Optional text when the account has no matching repositories |
+
+The plugin requests up to 1,000 repositories, in pages of 100. A shortcode limit larger than 1,000 is capped at 1,000. Repository lists are sorted by most recently pushed.
+
+## Design and accessibility
+
+- Cards use semantic article and time elements.
+- The grid collapses to two columns on smaller screens and one column on phones.
+- Repository links have visible keyboard focus, and card motion is disabled when a visitor requests reduced motion.
+- Theme authors can customize the card colors with `--wpdt005-border`, `--wpdt005-card-bg`, and `--wpdt005-accent` CSS variables.
 
 ## Notes
-- No API key needed. GitHub allows 60 unauthenticated requests per hour per server IP, and results are cached, so this is plenty.
-- If GitHub is down or rate limiting, the last good copy (kept up to a week) is shown.
-- Only logged-in editors see error messages; visitors see nothing on failure.
+
+- No API key is needed for public repositories.
+- Results are cached per username and cache duration. The duration is clamped to 1–168 hours.
+- A last-good copy is kept for up to one week and used if GitHub is unavailable or rate limited.
+- A short-lived refresh lock reduces duplicate requests when multiple visitors arrive after a cache expires.
+- Only logged-in editors see detailed errors. Public visitors see the optional `fallback` text, or no message when it is omitted.
+- For a valid account with no matching repositories, the shortcode stays empty unless `empty_message` is supplied.
 
 ## Hooks
+
 | Hook | Type | Purpose |
 |---|---|---|
-| `wpdt005_request_args` | filter | Change request args, e.g. add an `Authorization` header with a token |
+| `wpdt005_request_args` | filter | Change request arguments, for example to add an authorization header |
