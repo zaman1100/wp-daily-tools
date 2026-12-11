@@ -9,3 +9,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 }
 
 delete_option( 'wpdt006_settings' );
+
+global $wpdb;
+$mutex_prefix = $wpdb->esc_like( 'wpdt006_mutex_' ) . '%';
+$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $mutex_prefix ) );
