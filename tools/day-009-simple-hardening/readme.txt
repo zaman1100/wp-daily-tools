@@ -8,15 +8,15 @@ Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Three small security tweaks with on/off switches: hide the WordPress version, block user name enumeration, and disable XML-RPC.
+Three focused hardening controls with on/off switches: remove WordPress generator tags, block selected user enumeration routes, and remove XML-RPC methods.
 
 == Description ==
 
 Simple Hardening closes a few common information leaks and attack doors without a heavy security suite. Each tweak has its own switch under Settings > Hardening.
 
-* **Hide WordPress version** (on by default): removes the generator tag from your page source.
-* **Block user name enumeration** (on by default): hides the public REST user list and stops `?author=1` from revealing login names to logged-out visitors.
-* **Disable XML-RPC** (off by default): turns off the legacy `xmlrpc.php` API that attackers often abuse.
+* **Remove WordPress generator tags** (on by default): removes WordPress generator tags from page and feed output. It does not remove version query strings from enqueued asset URLs.
+* **Block selected user enumeration routes** (on by default): removes the public `/wp/v2/users` and `/wp/v2/users/{id}` REST routes for logged-out visitors and returns a non-cacheable 404 for logged-out numeric `?author=ID` requests. Other plugin or custom endpoints and public content may still expose author information. Plain-permalink author archives using `?author=ID` will also return 404 to logged-out visitors.
+* **Remove XML-RPC methods** (off by default): removes registered methods exposed through `xmlrpc.php`, including pingback methods. The endpoint may still respond; block it at the web server or firewall if it must be unreachable.
 
 No external services, no tracking, no database tables.
 
@@ -32,15 +32,15 @@ This plugin reduces exposure; it is not a complete security solution. Keep WordP
 
 = Why is XML-RPC off by default? =
 
-Jetpack, the WordPress mobile app and some remote publishing tools need it. Turn it on only if you do not use any of them.
+Jetpack, the WordPress mobile app and some remote publishing tools need XML-RPC methods. Turn this option on if you rely on any of them. This option removes methods but does not guarantee that the `xmlrpc.php` endpoint itself is unreachable.
 
 = Will blocking the user list break anything? =
 
-Logged-in users are not affected, so the block editor works normally. A few plugins or headless setups read the public users endpoint without logging in; if something breaks, switch this option off.
+Logged-in visitors retain the REST user routes. Some plugins or headless setups rely on public user routes; if something breaks, switch this option off. Numeric `?author=ID` requests from logged-out visitors return 404, and other routes or public content can still disclose author details.
 
 = Does hiding the version make my site secure? =
 
-No. It only removes an easy hint for bots. Updating WordPress is what protects you.
+No. It removes generator tags from page and feed output, but does not strip version query strings from enqueued asset URLs. Updating WordPress is what protects you.
 
 == Changelog ==
 
