@@ -11,7 +11,8 @@ Copy `quick-duplicate.php` into `wp-content/plugins/quick-duplicate/` and activa
 - A user must be allowed to edit the original item and create items of that post type. The check is repeated when the action runs.
 - The action uses a WordPress nonce. The duplicate is always saved as a draft.
 - WooCommerce products, attachments, orders and coupons are excluded by default. WooCommerce has its own product duplicator, which handles variations.
-- WordPress editor and trash bookkeeping metadata is omitted. Other metadata is copied; use the filter below to exclude plugin-specific keys that should not be duplicated.
+- WordPress editor and trash bookkeeping metadata is always omitted. Other metadata is copied by default; use the filter below to add site-specific keys that should not be duplicated. Review custom post type metadata before enabling duplication for sensitive or integration-managed content.
+- If taxonomy assignment or metadata insertion fails, the incomplete draft is deleted and the action reports an error instead of showing a success notice.
 - This tool does not copy comments, revisions, or the original publication date.
 
 ## Hooks
@@ -19,5 +20,5 @@ Copy `quick-duplicate.php` into `wp-content/plugins/quick-duplicate/` and activa
 | Hook | Type | Purpose |
 |---|---|---|
 | `wpdt001_excluded_post_types` | filter | Set post types that should not show a Duplicate action |
-| `wpdt001_skip_meta_keys` | filter | Set metadata keys that should not be copied |
+| `wpdt001_skip_meta_keys` | filter | Add site-specific metadata keys to the built-in exclusion list |
 | `wpdt001_post_duplicated` | action | Runs after duplication with `$new_id` and `$original_id` |

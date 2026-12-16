@@ -84,6 +84,20 @@ add_filter( 'post_row_actions', 'wpdt001_row_action', 10, 2 );
 add_filter( 'page_row_actions', 'wpdt001_row_action', 10, 2 );
 
 /**
+ * Remove a partially copied draft and stop with an error.
+ *
+ * @param int $new_id Incomplete draft ID.
+ */
+function wpdt001_abort_duplicate( $new_id ) {
+	wp_delete_post( absint( $new_id ), true );
+	wp_die(
+		esc_html__( 'The copy could not be completed. Check the draft list before retrying.', 'wpdt-quick-duplicate' ),
+		'',
+		array( 'response' => 500 )
+	);
+}
+
+/**
  * Handle the duplication request.
  */
 function wpdt001_handle_duplicate() {
@@ -127,37 +141,45 @@ function wpdt001_handle_duplicate() {
 		true
 	);
 
-	if ( is_wp_error( $new_id ) ) {
-		wp_die( esc_html( $new_id->get_error_message() ) );
+	if ( is_wp_error( $new_id ) || ! $new_id ) {
+		wp_die(
+			esc_html__( 'The draft could not be created. Please try again.', 'wpdt-quick-duplicate' ),
+			'',
+			array( 'response' => 500 )
+		);
 	}
 
-	// Copy taxonomy assignments, including the featured image's supporting
-	// metadata below. WordPress returns meta values already unserialized.
+	// Copy taxonomy assignments. Abort and remove the incomplete draft if a
+	// taxonomy operation fails so it cannot be mistaken for a complete copy.
 	foreach ( get_object_taxonomies( $post->post_type ) as $taxonomy ) {
 		$term_ids = wp_get_object_terms( $post_id, $taxonomy, array( 'fields' => 'ids' ) );
-		if ( ! is_wp_error( $term_ids ) ) {
-			wp_set_object_terms( $new_id, $term_ids, $taxonomy );
+		if ( is_wp_error( $term_ids ) ) {
+			wpdt001_abort_duplicate( $new_id );
+		}
+
+		if ( ! empty( $term_ids ) && is_wp_error( wp_set_object_terms( $new_id, $term_ids, $taxonomy ) ) ) {
+			wpdt001_abort_duplicate( $new_id );
 		}
 	}
 
-	// Omit WordPress editor and trash bookkeeping while preserving custom meta.
-	$skip_meta = apply_filters(
-		'wpdt001_skip_meta_keys',
-		array(
-			'_edit_lock',
-			'_edit_last',
-			'_wp_old_slug',
-			'_wp_old_date',
-			'_wp_desired_post_slug',
-			'_wp_trash_meta_status',
-			'_wp_trash_meta_time',
-		)
+	// Omit editor and trash bookkeeping by default. Site-specific keys can be
+	// added with the filter; the built-in exclusions always remain in effect.
+	$default_skip_meta = array(
+		'_edit_lock',
+		'_edit_last',
+		'_wp_old_slug',
+		'_wp_old_date',
+		'_wp_desired_post_slug',
+		'_wp_trash_meta_status',
+		'_wp_trash_meta_time',
 	);
+	$skip_meta = apply_filters( 'wpdt001_skip_meta_keys', $default_skip_meta );
 
 	if ( ! is_array( $skip_meta ) ) {
 		$skip_meta = array();
 	}
 
+	$skip_meta = array_values( array_unique( array_merge( $default_skip_meta, array_filter( $skip_meta, 'is_scalar' ) ) ) );
 	$skip_meta = array_map( 'strval', $skip_meta );
 
 	foreach ( get_post_meta( $post_id ) as $key => $values ) {
@@ -169,7 +191,9 @@ function wpdt001_handle_duplicate() {
 			// get_post_meta() has already unserialized values. Do not run
 			// maybe_unserialize() again, as serialized-looking strings can be
 			// legitimate scalar values and would otherwise be changed.
-			add_post_meta( $new_id, $key, wp_slash( $value ) );
+			if ( ! add_post_meta( $new_id, $key, wp_slash( $value ) ) ) {
+				wpdt001_abort_duplicate( $new_id );
+			}
 		}
 	}
 
@@ -203,7 +227,7 @@ function wpdt001_admin_notice() {
 
 	printf(
 		'<div class="notice notice-success is-dismissible"><p>%s <a href="%s">%s</a></p></div>',
-		esc_html__( 'Draft created.', 'wpdt-quick-duplicate' ),
+		esc_html( sprintf( __( 'Draft “%s” created.', 'wpdt-quick-duplicate' ), get_the_title( $new_id ) ) ),
 		esc_url( get_edit_post_link( $new_id, 'raw' ) ),
 		esc_html__( 'Edit the copy', 'wpdt-quick-duplicate' )
 	);
