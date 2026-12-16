@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       Simple Hardening
- * Description:       Three small security tweaks with on/off switches: hide the WordPress version, disable XML-RPC, and stop user name enumeration.
+ * Description:       Remove WordPress generator tags, block selected user enumeration routes, and remove XML-RPC methods.
  * Version:           1.0.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
@@ -44,14 +44,16 @@ function wpdt009_hide_version() {
 }
 add_action( 'init', 'wpdt009_hide_version' );
 
-/* ---------- 2. Disable XML-RPC ---------- */
+/* ---------- 2. Remove XML-RPC methods ---------- */
 
 function wpdt009_disable_xmlrpc() {
 	$s = wpdt009_settings();
 	if ( empty( $s['disable_xmlrpc'] ) ) {
 		return;
 	}
+	// xmlrpc_enabled alone only disables authenticated methods; remove all registered methods too.
 	add_filter( 'xmlrpc_enabled', '__return_false' );
+	add_filter( 'xmlrpc_methods', '__return_empty_array', PHP_INT_MAX );
 	add_filter(
 		'wp_headers',
 		function ( $headers ) {
@@ -81,16 +83,21 @@ function wpdt009_block_enumeration() {
 		}
 	);
 
-	// ?author=1 redirects to /author/username/ and reveals the login name.
+	// Return a non-cacheable 404 for logged-out numeric author queries to avoid username-revealing redirects.
 	add_action(
 		'template_redirect',
 		function () {
 			if ( is_admin() || is_user_logged_in() ) {
 				return;
 			}
-			if ( isset( $_GET['author'] ) && is_numeric( wp_unslash( $_GET['author'] ) ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-				wp_safe_redirect( home_url( '/' ), 301 );
-				exit;
+			$author = isset( $_GET['author'] ) ? wp_unslash( $_GET['author'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( is_scalar( $author ) && preg_match( '/^\\d+$/', (string) $author ) ) {
+				nocache_headers();
+				wp_die(
+					esc_html__( 'Not found.', 'simple-hardening' ),
+					'',
+					array( 'response' => 404 )
+				);
 			}
 		},
 		0
@@ -141,16 +148,16 @@ function wpdt009_render_page() {
 	$s      = wpdt009_settings();
 	$fields = array(
 		'hide_version'   => array(
-			__( 'Hide WordPress version', 'simple-hardening' ),
-			__( 'Removes the version number from the page source, so bots can not easily target known bugs in your version.', 'simple-hardening' ),
+			__( 'Remove WordPress generator tags', 'simple-hardening' ),
+			__( 'Removes WordPress generator tags from page and feed output. It does not remove version query strings from enqueued asset URLs.', 'simple-hardening' ),
 		),
 		'block_enum'     => array(
 			__( 'Block user name enumeration', 'simple-hardening' ),
-			__( 'Hides the public REST user list and stops ?author=1 from revealing login names to logged-out visitors.', 'simple-hardening' ),
+			__( 'Blocks the public REST users routes and returns a 404 for logged-out numeric ?author=ID requests. Other endpoints and public content may still reveal author information.', 'simple-hardening' ),
 		),
 		'disable_xmlrpc' => array(
-			__( 'Disable XML-RPC', 'simple-hardening' ),
-			__( 'Turns off the legacy xmlrpc.php API often used in attacks. Leave off if you use Jetpack, the WordPress mobile app, or remote publishing tools.', 'simple-hardening' ),
+			__( 'Remove XML-RPC methods', 'simple-hardening' ),
+			__( 'Removes registered methods from xmlrpc.php, including pingback methods. The endpoint may still respond; use server or firewall rules to block it completely. Leave off if you use Jetpack, the WordPress mobile app, or remote publishing tools.', 'simple-hardening' ),
 		),
 	);
 	?>
