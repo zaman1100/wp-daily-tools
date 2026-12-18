@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Last Login Column
  * Description:       Records each user's last login and adds a sortable Users column.
- * Version:           1.1.0
+ * Version:           1.1.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -11,10 +11,29 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 if ( ! defined( 'WPDT002_META_KEY' ) ) { define( 'WPDT002_META_KEY', 'wpdt002_last_login' ); }
 
+/**
+ * Record successful logins reported by WordPress's wp_signon() flow.
+ *
+ * @param string  $user_login Username.
+ * @param WP_User $user       Authenticated user.
+ */
 function wpdt002_record_login( $user_login, $user ) {
  if ( $user instanceof WP_User ) { update_user_meta( $user->ID, WPDT002_META_KEY, time() ); }
 }
 add_action( 'wp_login', 'wpdt002_record_login', 10, 2 );
+
+/**
+ * Return a valid, past Unix timestamp or zero for missing/invalid metadata.
+ *
+ * @param int $user_id User ID.
+ * @return int
+ */
+function wpdt002_get_valid_timestamp( $user_id ) {
+ $value = get_user_meta( $user_id, WPDT002_META_KEY, true );
+ if ( ! is_scalar( $value ) || ! preg_match( '/^[0-9]+$/', (string) $value ) ) { return 0; }
+ $timestamp = (int) $value;
+ return ( $timestamp > 0 && $timestamp <= time() ) ? $timestamp : 0;
+}
 
 function wpdt002_add_column( $columns ) {
  $columns['wpdt002_last_login'] = __( 'Last Login', 'wpdt-last-login-column' );
@@ -24,13 +43,19 @@ add_filter( 'manage_users_columns', 'wpdt002_add_column' );
 
 function wpdt002_render_column( $output, $column_name, $user_id ) {
  if ( 'wpdt002_last_login' !== $column_name ) { return $output; }
- $timestamp = (int) get_user_meta( $user_id, WPDT002_META_KEY, true );
+ $timestamp = wpdt002_get_valid_timestamp( $user_id );
  if ( ! $timestamp ) {
   return '<span aria-hidden="true">&mdash;</span><span class="screen-reader-text">' . esc_html__( 'No login recorded', 'wpdt-last-login-column' ) . '</span>';
  }
- return sprintf( '<span title="%s">%s</span>',
-  esc_attr( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $timestamp ) ),
-  esc_html( sprintf( __( '%s ago', 'wpdt-last-login-column' ), human_time_diff( $timestamp, time() ) ) )
+ $exact_date = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $timestamp );
+ $relative_time = sprintf( __( '%s ago', 'wpdt-last-login-column' ), human_time_diff( $timestamp, time() ) );
+ return sprintf(
+  '<time datetime="%s" title="%s">%s</time><span class="screen-reader-text"> (%s: %s)</span>',
+  esc_attr( gmdate( DATE_ATOM, $timestamp ) ),
+  esc_attr( $exact_date ),
+  esc_html( $relative_time ),
+  esc_html__( 'Exact date', 'wpdt-last-login-column' ),
+  esc_html( $exact_date )
  );
 }
 add_filter( 'manage_users_custom_column', 'wpdt002_render_column', 10, 3 );
@@ -66,7 +91,7 @@ function wpdt002_register_settings() {
 }
 add_action( 'admin_init', 'wpdt002_register_settings' );
 
-function wpdt002_sanitize_checkbox( $value ) { return ! empty( $value ); }
+function wpdt002_sanitize_checkbox( $value ) { return in_array( $value, array( 1, '1', true ), true ); }
 function wpdt002_render_uninstall_field() {
  $checked = (bool) get_option( 'wpdt002_delete_data_on_uninstall', false );
  echo '<input type="hidden" name="wpdt002_delete_data_on_uninstall" value="0" />';
@@ -103,7 +128,7 @@ function wpdt002_export_personal_data( $email_address, $page = 1 ) {
  $data = array();
  $user = get_user_by( 'email', $email_address );
  if ( $user ) {
-  $timestamp = (int) get_user_meta( $user->ID, WPDT002_META_KEY, true );
+  $timestamp = wpdt002_get_valid_timestamp( $user->ID );
   if ( $timestamp ) {
    $data[] = array( 'group_id' => 'wpdt002-last-login', 'group_label' => __( 'Last Login', 'wpdt-last-login-column' ), 'item_id' => 'wpdt002-last-login-' . $user->ID, 'data' => array(
     array( 'name' => __( 'Last login', 'wpdt-last-login-column' ), 'value' => wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $timestamp ) ),
