@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       WPDT 003 – Trim Emojis & Embeds
- * Description:       Removes the WordPress emoji scripts/styles and the wp-embed script from the front end. Fewer requests, cleaner <head>.
- * Version:           1.1.0
+ * Description:       Removes emoji assets from the front end and classic editor, plus selected front-end embed assets.
+ * Version:           1.1.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -82,7 +82,9 @@ function wpdt003_disable_oembed_discovery() {
 		return;
 	}
 
-	remove_action( 'wp_head', 'wp_oembed_add_discovery_links' );
+	// WordPress 6.9+ registers this callback at priority 4, with a priority 10 fallback.
+	remove_action( 'wp_head', 'wp_oembed_add_discovery_links', 4 );
+	remove_action( 'wp_head', 'wp_oembed_add_discovery_links', 10 );
 	remove_action( 'wp_head', 'wp_oembed_add_host_js' );
 	add_filter( 'embed_oembed_discover', '__return_false' );
 }
