@@ -4,7 +4,7 @@ Turn maintenance mode on or off from the admin bar or the Maintenance Mode setti
 
 - **ON:** front-end visitors who cannot bypass maintenance receive a 503 response with a `Retry-After` header.
 - **OFF:** the site behaves as usual.
-- Users with the `manage_options` capability can always browse. Other roles can be granted access in Settings → Maintenance Mode.
+- Users with the `manage_options` capability can always browse. Other roles can be granted access in Settings → Maintenance Mode. If no additional roles are selected, only users with `manage_options` can bypass maintenance.
 - The admin bar item turns red while maintenance mode is on.
 
 ## Install
@@ -13,7 +13,7 @@ Copy `maintenance-toggle.php` into `wp-content/plugins/maintenance-toggle/` and 
 
 ## Configure
 
-Open **Settings → Maintenance Mode** to set the visitor message and choose additional roles that may bypass maintenance. The plugin always lets users with `manage_options` through.
+Open **Settings → Maintenance Mode** to set the visitor message and choose additional roles that may bypass maintenance. The plugin always lets users with `manage_options` through. If you clear every role checkbox, all other signed-in users receive the maintenance response too.
 
 The admin bar link opens the same settings page. Changing the mode uses a nonce-protected POST action; merely visiting a link cannot switch it.
 
@@ -23,6 +23,7 @@ The admin bar link opens the same settings page. Changing the mode uses a nonce-
 - Full-page caches, reverse proxies and CDNs may serve a cached response or bypass WordPress entirely. Purge their caches after changing modes and configure them to respect the origin's 503 response.
 - State is stored in `wpdt004_maintenance_on`; the message and bypass roles use `wpdt004_message` and `wpdt004_allowed_roles`.
 - On uninstall, `uninstall.php` removes these three options.
+- The visitor message is plain text and keeps line breaks. Messages supplied by the `wpdt004_message` filter are sanitized as post content before display.
 - The `Retry-After` filter defaults to 3600 seconds and is clamped to 60–86400 seconds.
 
 ## Quick verification
