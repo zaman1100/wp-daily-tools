@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       WPDT 004 – Maintenance Toggle
  * Description:       Toggle maintenance mode and configure its visitor message and bypass roles.
- * Version:           1.1.0
+ * Version:           1.1.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -21,9 +21,30 @@ function wpdt004_is_on() {
 	return (bool) get_option( WPDT004_OPTION, false );
 }
 
+function wpdt004_sanitize_roles( $roles ) {
+	if ( ! is_array( $roles ) ) {
+		return array();
+	}
+
+	$valid_roles = wp_roles()->get_names();
+	$sanitized   = array();
+	foreach ( $roles as $role ) {
+		if ( ! is_string( $role ) ) {
+			continue;
+		}
+
+		$role = sanitize_key( $role );
+		if ( isset( $valid_roles[ $role ] ) ) {
+			$sanitized[] = $role;
+		}
+	}
+
+	return array_values( array_unique( $sanitized ) );
+}
+
 function wpdt004_allowed_roles() {
 	$roles = get_option( WPDT004_ROLES_OPTION, array( 'administrator' ) );
-	return is_array( $roles ) ? array_map( 'sanitize_key', $roles ) : array( 'administrator' );
+	return is_array( $roles ) ? wpdt004_sanitize_roles( $roles ) : array( 'administrator' );
 }
 
 function wpdt004_user_can_bypass() {
@@ -50,9 +71,11 @@ function wpdt004_block_visitors() {
 	header( 'Retry-After: ' . $retry_after );
 
 	$message = get_option( WPDT004_MESSAGE_OPTION, __( 'We are doing a bit of maintenance. Please check back shortly.', 'wpdt-maintenance-toggle' ) );
+	$message = is_string( $message ) ? $message : '';
 	$message = apply_filters( 'wpdt004_message', $message );
+	$message = is_string( $message ) ? $message : '';
 	wp_die(
-		wp_kses_post( $message ),
+		nl2br( wp_kses_post( $message ) ),
 		esc_html__( 'Back soon', 'wpdt-maintenance-toggle' ),
 		array( 'response' => 503 )
 	);
@@ -110,6 +133,7 @@ function wpdt004_render_settings_page() {
 	$roles      = wp_roles()->get_names();
 	$allowed    = wpdt004_allowed_roles();
 	$message    = get_option( WPDT004_MESSAGE_OPTION, __( 'We are doing a bit of maintenance. Please check back shortly.', 'wpdt-maintenance-toggle' ) );
+	$message    = is_string( $message ) ? $message : '';
 	$is_on      = wpdt004_is_on();
 	?>
 	<div class="wrap">
@@ -140,7 +164,7 @@ function wpdt004_render_settings_page() {
 						<?php foreach ( $roles as $role => $label ) : ?>
 							<label><input type="checkbox" name="roles[]" value="<?php echo esc_attr( $role ); ?>" <?php checked( in_array( $role, $allowed, true ) ); ?>> <?php echo esc_html( translate_user_role( $label ) ); ?></label><br>
 						<?php endforeach; ?>
-						<p class="description"><?php esc_html_e( 'Users with the manage_options capability can always bypass maintenance mode.', 'wpdt-maintenance-toggle' ); ?></p>
+						<p class="description"><?php esc_html_e( 'Users with the manage_options capability can always bypass maintenance mode. If no roles are selected, they are the only users who can bypass it.', 'wpdt-maintenance-toggle' ); ?></p>
 					</td>
 				</tr>
 			</table>
@@ -175,9 +199,8 @@ function wpdt004_handle_save_settings() {
 	$message = isset( $_POST['message'] ) ? sanitize_textarea_field( wp_unslash( $_POST['message'] ) ) : '';
 	update_option( WPDT004_MESSAGE_OPTION, $message, false );
 
-	$valid_roles = array_keys( wp_roles()->get_names() );
-	$submitted   = isset( $_POST['roles'] ) ? array_map( 'sanitize_key', (array) wp_unslash( $_POST['roles'] ) ) : array();
-	$roles       = array_values( array_intersect( $valid_roles, $submitted ) );
+	$submitted = isset( $_POST['roles'] ) ? wp_unslash( $_POST['roles'] ) : array();
+	$roles     = wpdt004_sanitize_roles( $submitted );
 	update_option( WPDT004_ROLES_OPTION, $roles, false );
 
 	wp_safe_redirect( add_query_arg( 'settings-updated', 'true', admin_url( 'options-general.php?page=wpdt004-maintenance' ) ) );
