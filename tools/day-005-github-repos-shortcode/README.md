@@ -25,7 +25,7 @@ Copy `github-repos-shortcode.php` into `wp-content/plugins/github-repos-shortcod
 | `fallback` | empty | Public-facing text when GitHub cannot be reached and no cached copy exists |
 | `empty_message` | empty | Optional text when the account has no matching repositories |
 
-The plugin requests up to 1,000 repositories, in pages of 100. A shortcode limit larger than 1,000 is capped at 1,000. Repository lists are sorted by most recently pushed.
+The plugin requests repositories in pages of 100 and stops once it has enough matching results for the shortcode limit. It fetches at most 1,000 repositories. Repository lists are sorted by most recently pushed.
 
 ## Design and accessibility
 
@@ -37,9 +37,9 @@ The plugin requests up to 1,000 repositories, in pages of 100. A shortcode limit
 ## Notes
 
 - No API key is needed for public repositories.
-- Results are cached per username and cache duration. The duration is clamped to 1–168 hours.
+- Fetched pages are cached per username and reused across shortcode limits and fork settings. Each shortcode's `hours` value determines how old the shared cache may be before it is refreshed; values are clamped to 1–168 hours.
 - A last-good copy is kept for up to one week and used if GitHub is unavailable or rate limited.
-- A short-lived refresh lock reduces duplicate requests when multiple visitors arrive after a cache expires.
+- A short-lived refresh lock reduces duplicate requests when multiple visitors arrive after a cache expires. Each refresh has a 20-second total time budget, and the shortcode CSS is added only once per page even when several shortcodes are used.
 - Only logged-in editors see detailed errors. Public visitors see the optional `fallback` text, or no message when it is omitted.
 - For a valid account with no matching repositories, the shortcode stays empty unless `empty_message` is supplied.
 
