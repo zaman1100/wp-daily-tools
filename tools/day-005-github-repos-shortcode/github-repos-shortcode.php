@@ -250,7 +250,7 @@ function wpdt005_enqueue_styles() {
 	}
 	$enqueued = true;
 
-	wp_register_style( 'wpdt005', false, array(), '1.1.0' );
+	wp_register_style( 'wpdt005', false, array(), '1.2.0' );
 	wp_enqueue_style( 'wpdt005' );
 	wp_add_inline_style(
 		'wpdt005',
