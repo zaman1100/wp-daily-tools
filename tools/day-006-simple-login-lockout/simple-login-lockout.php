@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Simple Login Lockout
  * Description:       Limits failed logins per account and IP, with a higher threshold for shared networks.
- * Version:           1.1.0
+ * Version:           1.1.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * License:           GPL-2.0-or-later
@@ -16,16 +16,25 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 define( 'WPDT006_OPTION', 'wpdt006_settings' );
 
-function wpdt006_settings() {
-	$saved = get_option( WPDT006_OPTION, array() );
-	return wp_parse_args(
-		is_array( $saved ) ? $saved : array(),
+function wpdt006_normalize_settings( $settings ) {
+	$settings = wp_parse_args(
+		is_array( $settings ) ? $settings : array(),
 		array(
 			'max_attempts'    => 5,
 			'ip_max_attempts' => 25,
 			'lockout_minutes' => 15,
 		)
 	);
+
+	return array(
+		'max_attempts'    => min( 50, max( 1, absint( $settings['max_attempts'] ) ) ),
+		'ip_max_attempts' => min( 500, max( 1, absint( $settings['ip_max_attempts'] ) ) ),
+		'lockout_minutes' => min( 1440, max( 1, absint( $settings['lockout_minutes'] ) ) ),
+	);
+}
+
+function wpdt006_settings() {
+	return wpdt006_normalize_settings( get_option( WPDT006_OPTION, array() ) );
 }
 
 /**
@@ -87,6 +96,23 @@ function wpdt006_locked_until( $username = '' ) {
  *
  * @return int|false Updated count, or false if the lock could not be acquired.
  */
+function wpdt006_remove_stale_mutex( $mutex, $locked_at ) {
+	global $wpdb;
+
+	$deleted = $wpdb->delete(
+		$wpdb->options,
+		array(
+			'option_name'  => $mutex,
+			'option_value' => (string) $locked_at,
+		),
+		array( '%s', '%s' )
+	);
+
+	// The conditional delete only removes the observed stale value, not a new lock.
+	wp_cache_delete( $mutex, 'options' );
+	return 1 === (int) $deleted;
+}
+
 function wpdt006_increment_counter( $key, $window ) {
 	global $wpdb;
 
@@ -102,7 +128,7 @@ function wpdt006_increment_counter( $key, $window ) {
 
 		$locked_at = (int) get_option( $mutex );
 		if ( $locked_at && ( time() - $locked_at ) > 30 ) {
-			delete_option( $mutex );
+			wpdt006_remove_stale_mutex( $mutex, $locked_at );
 			continue;
 		}
 
@@ -116,12 +142,24 @@ function wpdt006_increment_counter( $key, $window ) {
 	try {
 		$count = get_transient( $key );
 		$count = false === $count ? 1 : ( (int) $count + 1 );
-		set_transient( $key, $count, $window );
+		if ( ! set_transient( $key, $count, $window ) ) {
+			return false;
+		}
 	} finally {
 		delete_option( $mutex );
 	}
 
 	return $count;
+}
+
+/**
+ * Record a short-lived diagnostic and expose counter contention to integrations.
+ *
+ * @param string $counter_type Either "ip" or "account_ip".
+ */
+function wpdt006_report_counter_failure( $counter_type ) {
+	set_transient( 'wpdt006_counter_warning', time(), 15 * MINUTE_IN_SECONDS );
+	do_action( 'wpdt006_counter_update_failed', sanitize_key( $counter_type ) );
 }
 
 /**
@@ -159,7 +197,9 @@ function wpdt006_record_failure( $username = '', $error = null ) {
 	$ip_count = wpdt006_increment_counter( $ip_key, $window );
 	$locked   = false;
 
-	if ( false !== $ip_count && $ip_count >= max( 1, (int) $settings['ip_max_attempts'] ) ) {
+	if ( false === $ip_count ) {
+		wpdt006_report_counter_failure( 'ip' );
+	} elseif ( $ip_count >= $settings['ip_max_attempts'] ) {
 		set_transient( wpdt006_key( 'lock' ), time() + $window, $window );
 		delete_transient( $ip_key );
 		$locked = true;
@@ -169,7 +209,9 @@ function wpdt006_record_failure( $username = '', $error = null ) {
 		$account_key   = wpdt006_key( 'account_fails', $username );
 		$account_count = wpdt006_increment_counter( $account_key, $window );
 
-		if ( false !== $account_count && $account_count >= max( 1, (int) $settings['max_attempts'] ) ) {
+		if ( false === $account_count ) {
+			wpdt006_report_counter_failure( 'account_ip' );
+		} elseif ( $account_count >= $settings['max_attempts'] ) {
 			set_transient( wpdt006_key( 'account_lock', $username ), time() + $window, $window );
 			delete_transient( $account_key );
 			$locked = true;
@@ -225,12 +267,7 @@ function wpdt006_register_settings() {
 add_action( 'admin_init', 'wpdt006_register_settings' );
 
 function wpdt006_sanitize( $input ) {
-	$input = is_array( $input ) ? $input : array();
-	return array(
-		'max_attempts'    => min( 50, max( 1, absint( isset( $input['max_attempts'] ) ? $input['max_attempts'] : 5 ) ) ),
-		'ip_max_attempts' => min( 500, max( 1, absint( isset( $input['ip_max_attempts'] ) ? $input['ip_max_attempts'] : 25 ) ) ),
-		'lockout_minutes' => min( 1440, max( 1, absint( isset( $input['lockout_minutes'] ) ? $input['lockout_minutes'] : 15 ) ) ),
-	);
+	return wpdt006_normalize_settings( $input );
 }
 
 function wpdt006_render_page() {
@@ -242,6 +279,9 @@ function wpdt006_render_page() {
 	?>
 	<div class="wrap">
 		<h1><?php esc_html_e( 'Login Lockout', 'simple-login-lockout' ); ?></h1>
+		<?php if ( false !== get_transient( 'wpdt006_counter_warning' ) ) : ?>
+			<div class="notice notice-warning"><p><?php esc_html_e( 'A recent failed-login counter update could not be saved. Some attempts may not have been counted. Check the database or object-cache health; this warning clears after 15 minutes.', 'simple-login-lockout' ); ?></p></div>
+		<?php endif; ?>
 		<?php if ( '' === $ip ) : ?>
 			<div class="notice notice-warning"><p><?php esc_html_e( 'WordPress could not determine a valid client IP address. Login lockout checks are skipped until the server address or trusted-proxy configuration is corrected.', 'simple-login-lockout' ); ?></p></div>
 		<?php endif; ?>
