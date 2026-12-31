@@ -4,7 +4,7 @@ Tags: security, login, brute force, lockout
 Requires at least: 5.8
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -54,14 +54,20 @@ Open Settings > Login Lockout as an administrator. The page shows the IP WordPre
 
 = Are attempts logged or stored permanently? =
 
-No login history is kept. Attempt counts and lockout timestamps are stored as expiring WordPress transients. Depending on the site's object-cache setup, WordPress may store transients in the database temporarily. The only permanent plugin setting is the `wpdt006_settings` option. Counter updates use a short-lived option lock to reduce lost increments during simultaneous requests.
+No login history is kept. Attempt counts and lockout timestamps are stored as expiring WordPress transients. Depending on the site's object-cache setup, WordPress may store transients in the database temporarily. The only permanent plugin setting is the `wpdt006_settings` option. Counter updates use a short-lived option lock. Stale locks are removed only if the stored lock value still matches the stale value observed by the request. If a counter update cannot be saved, the plugin exposes a `wpdt006_counter_update_failed` action and shows administrators a warning for 15 minutes.
 
 == Hooks ==
 
 * `wpdt006_client_ip` — filter the validated client IP. Only return an address derived from a trusted proxy configuration.
 * `wpdt006_locked_out` — action fired when a lockout starts; receives the IP as its first argument and the username as its second argument.
+* `wpdt006_counter_update_failed` — action fired when a counter update cannot be saved; receives `ip` or `account_ip` as its argument.
 
 == Changelog ==
+
+= 1.1.1 =
+* Clamp saved settings when reading them as well as when saving them.
+* Remove stale mutex rows conditionally to avoid deleting a replacement lock.
+* Show an administrator warning and expose a hook when counter updates fail.
 
 = 1.1.0 =
 * Add per-account/IP counters alongside a higher per-IP threshold.
