@@ -89,12 +89,11 @@ function wpdt006_locked_until( $username = '' ) {
 }
 
 /**
- * Increment a transient counter while holding a short, atomic option lock.
+ * Remove a stale mutex only when the database still contains its observed value.
  *
- * The option lock serializes concurrent PHP requests using WordPress's unique
- * option-name constraint. A stale lock is recovered automatically.
- *
- * @return int|false Updated count, or false if the lock could not be acquired.
+ * @param string $mutex     Mutex option name.
+ * @param int    $locked_at Timestamp read from the stale mutex.
+ * @return bool Whether the stale row was removed.
  */
 function wpdt006_remove_stale_mutex( $mutex, $locked_at ) {
 	global $wpdb;
@@ -113,6 +112,13 @@ function wpdt006_remove_stale_mutex( $mutex, $locked_at ) {
 	return 1 === (int) $deleted;
 }
 
+/**
+ * Increment a transient counter while holding a short, atomic option lock.
+ *
+ * @param string $key    Counter transient key.
+ * @param int    $window Counter expiration in seconds.
+ * @return int|false Updated count, or false if the lock or write failed.
+ */
 function wpdt006_increment_counter( $key, $window ) {
 	global $wpdb;
 
