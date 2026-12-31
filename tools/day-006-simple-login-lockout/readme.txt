@@ -60,8 +60,14 @@ No login history is kept. Attempt counts and lockout timestamps are stored as ex
 
 * `wpdt006_client_ip` — filter the validated client IP. Only return an address derived from a trusted proxy configuration.
 * `wpdt006_locked_out` — action fired when a lockout starts; receives the IP as its first argument and the username as its second argument.
+* `wpdt006_counter_update_failed` — action fired when a counter update cannot be saved; receives `ip` or `account_ip` as its argument.
 
 == Changelog ==
+
+= 1.1.1 =
+* Clamp saved settings when reading them as well as when saving them.
+* Remove stale mutex rows conditionally to avoid deleting a replacement lock.
+* Show an administrator warning and expose a hook when counter updates fail.
 
 = 1.1.0 =
 * Add per-account/IP counters alongside a higher per-IP threshold.
